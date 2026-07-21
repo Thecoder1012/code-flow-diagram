@@ -1,0 +1,88 @@
+# Worked example
+
+A synthetic image-generation pipeline, chosen because it exercises every part of the
+procedure: a one-time setup phase, a per-item loop, an artifact chain that changes type
+four times, and two real divergences between the code and its own flags.
+
+The subject is a function that generates a sequence of related images, where each image
+conditions on the previous one, while a fixed reference is injected into the model's
+attention to stop the sequence drifting away from its starting subject.
+
+---
+
+## Step 1 — read everything
+
+Entry point is one function, but it reaches four files. All four get read in full,
+including the argument parser: the parser reveals that the injection strength defaults
+to a non-zero value and the adaptive mode defaults to *off*, which means the fixed-gain
+path is the normal path and belongs in the foreground.
+
+Two things surfaced during the read that a grep-and-summarise pass would have missed:
+
+1. A fast path in the mask builder that triggers when the computed strength is exactly
+   zero. It produces a *different* mask than the general path — not a no-op.
+2. An option that is written into the run's receipt file but is only ever read by one of
+   three code paths.
+
+Both go in the divergence report. Neither is visible from any single line.
+
+## Step 2 — name the artifacts
+
+| Boundary | Object crossing it |
+|---|---|
+| setup → install | a validated config and a reference cutout |
+| install → anchor | an inert controller, output still identical to baseline |
+| anchor → hop | a patch vocabulary, each patch labelled subject or background |
+| hop → forward | a controller armed with one strength, valid for one call |
+| forward → mask | one joint sequence, reference attached as extra rows |
+| mask → close | a generated image that inherited the subject but not its background |
+| close → hop | a saved image that becomes the next hop's reference |
+
+The last row closes the loop. That's the check that the chain is complete: the final
+artifact is type-compatible with an earlier input.
+
+## Step 3 — find the loop
+
+Stages 1–3 run once per sequence. Stages 4–7 run once per image. Stage 6 runs once per
+model layer per denoising step — a third nesting level, drawn as a count on the stage
+rather than as another container, because three nested boxes stop being readable.
+
+The design claim this exposes: the reference is encoded **once**, outside the loop, and
+never re-encoded as the sequence drifts. Every hop consults the same frozen vocabulary.
+That is either the method's core idea or its central weakness depending on your view,
+and the diagram should make a reader ask about it rather than hide it.
+
+## Step 4 — draw, and report
+
+Stage map with the loop container drawn around stages 4–7; clicking any stage opens its
+own flowchart that begins with the artifact from the row above it in the table.
+
+Node titles read as actions with subjects — "separate subject from background", "park
+the reference off to the side of the canvas", "push the reference's background out of
+reach" — never as function names.
+
+The accompanying prose reports the two divergences in terms of consequences:
+
+> Running in boosted mode with strength zero does not give you the no-injection
+> baseline. It gives you the *presence* condition, where the reference is visible but
+> unweighted. If your ablation table uses zero-strength as its control, the control is
+> contaminated.
+
+> The patch restriction is recorded in every receipt file but only applied in one of the
+> three modes. Runs in the other two will claim a restriction that was never in effect.
+
+---
+
+## What made the difference
+
+The first attempt at this diagram was a stage map with line numbers under each box. It
+was accurate and useless. Two changes fixed it:
+
+- **Naming the artifact before writing the node.** This forced the stage boundaries to
+  land where the data changes type rather than where functions happen to be defined.
+- **The deletion test.** Asking "what breaks if this node is removed" pruned three
+  helper-call boxes and turned the survivors from descriptions into explanations.
+
+The divergence report was not planned. It fell out of the requirement to read every file
+in full, which is the strongest argument for keeping that requirement even when it feels
+disproportionate.
